@@ -160,7 +160,7 @@ if menu == "Input Data Bulanan":
         with col1:
             senarai_institut = sorted(df_ruj_bersih["Institut"].dropna().unique())
             institut = st.selectbox("Institut", senarai_institut)
-            jenis_perkhidmatan = st.selectbox("Inhouse / Referred / Outsource", ["Inhouse", "Referred", "Outsource"])
+            jenis_perkhidmatan = st.selectbox("Inhouse / Referred / Outsource/ PT Provider/ Environmental/ Non-test Technical Activities", ["Inhouse", "Referred", "Outsource", "PT Provider", "Environmental", "Non-test Technical Activities"])
 
         with col2:
             jumlah_specimen = st.number_input("Jumlah Specimen", min_value=0, step=1)
