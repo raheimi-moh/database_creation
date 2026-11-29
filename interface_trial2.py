@@ -438,7 +438,7 @@ elif menu == "Dashboard Beban Kerja":
 # ==========================================
 # HALAMAN 3: LAPORAN FORMAT RASMI KKM
 # ==========================================
-elif menu == "Laporan Rasmi RBKP":
+elif menu == "Laporan Rasmi KKM":
     st.title("Pathology Services - Report of Laboratory Workload")
 
     if df_rekod.empty:
