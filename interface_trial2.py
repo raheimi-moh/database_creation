@@ -1,7 +1,6 @@
 import streamlit as st
 import pandas as pd
 import requests
-import plotly.express as px
 from datetime import datetime
 
 st.set_page_config(page_title="Sistem Beban Kerja Makmal", layout="wide")
@@ -14,6 +13,8 @@ if "authenticated" not in st.session_state:
 
 if not st.session_state.authenticated:
     st.title("Sistem Pengurusan Beban Kerja Makmal")
+    st.markdown("Sila log masuk menggunakan ID Pengguna dan Kata Laluan yang didaftarkan.")
+    
     col_login, _ = st.columns([1, 2])
     with col_login:
         user = st.text_input("ID Pengguna")
@@ -35,7 +36,7 @@ if not st.session_state.authenticated:
 API_URL = st.secrets["apps_script_url"]
 API_KEY = st.secrets["apps_script_key"]
 TAB_REKOD = "Database_Trial_1"
-TAB_RUJUKAN = "rujukan_ujian"  # Diselaraskan dengan nama tab di Google Sheets anda
+TAB_RUJUKAN = "rujukan_ujian"
 
 @st.cache_data(ttl=15)
 def baca_data_sheet(nama_tab):
@@ -54,7 +55,6 @@ def baca_data_sheet(nama_tab):
     if len(res) > 1:
         df = pd.DataFrame(res[1:], columns=res[0])
         df.columns = df.columns.str.strip()
-        # Tukar sel kosong ("") menjadi NA supaya tidak muncul pilihan kosong dalam dropdown
         df.replace("", pd.NA, inplace=True)
         return df
     elif len(res) == 1:
@@ -62,6 +62,20 @@ def baca_data_sheet(nama_tab):
         df.columns = df.columns.str.strip()
         return df
     return pd.DataFrame()
+
+def hantar_baris_baru(nama_tab, baris_data):
+    payload = {"key": API_KEY, "sheet": nama_tab, "row": baris_data}
+    post_res = requests.post(API_URL, json=payload)
+    return post_res.text == "Success", post_res.text
+
+# Muat turun data dari kedua-dua tab Google Sheets
+df_rujukan = baca_data_sheet(TAB_RUJUKAN)
+df_rekod = baca_data_sheet(TAB_REKOD)
+
+if not df_rekod.empty:
+    for col in ["Jumlah_Specimen", "Jumlah_Ujian", "Tahun"]:
+        if col in df_rekod.columns:
+            df_rekod[col] = pd.to_numeric(df_rekod[col], errors="coerce").fillna(0)
 
 # ==========================================
 # 3. MENU NAVIGASI SISI (SIDEBAR)
@@ -93,14 +107,13 @@ if menu == "Input Data Bulanan":
         st.error(f"Tab '{TAB_RUJUKAN}' masih kosong. Sila masukkan data rujukan terlebih dahulu.")
         st.stop()
 
-    # Pastikan semua lajur rujukan wujud
     lajur_wajib = ["Disiplin", "Kategori_Ujian", "Ujian", "Institut"]
     for lajur in lajur_wajib:
         if lajur not in df_rujukan.columns:
             st.error(f"Tajuk lajur '{lajur}' tidak dijumpai di Baris 1 tab '{TAB_RUJUKAN}'.")
             st.stop()
 
-    # Penapis bertingkat (diletakkan di luar st.form supaya senarai dropdown berubah serta-merta)
+    # Penapis bertingkat di luar st.form supaya senarai pilihan bertukar serta-merta
     st.subheader("1. Pilih Parameter Ujian")
     c_top1, c_top2, c_top3 = st.columns(3)
     
@@ -118,13 +131,12 @@ if menu == "Input Data Bulanan":
         senarai_ujian = sorted(df_tapis_kategori["Ujian"].dropna().astype(str).str.strip().unique())
         ujian = st.selectbox("Ujian", senarai_ujian)
 
-    # Borang penghantaran (data hanya dimuat naik bila butang Submit ditekan)
+    # Borang penghantaran (data dimuat naik hanya bila butang Submit ditekan)
     st.subheader("2. Maklumat Kuantiti & Pelaporan")
     with st.form("borang_beban_kerja", clear_on_submit=True):
         col1, col2, col3 = st.columns(3)
 
         with col1:
-            # Tarik senarai unik Institut terus dari Lajur 'Institut' di tab rujukan_ujian
             senarai_institut = sorted(df_rujukan["Institut"].dropna().astype(str).str.strip().unique())
             institut = st.selectbox("Institut", senarai_institut)
             jenis_perkhidmatan = st.selectbox("Inhouse / Referred / Outsource", ["Inhouse", "Referred", "Outsource"])
@@ -148,12 +160,12 @@ if menu == "Input Data Bulanan":
             duplikat = False
             if not df_rekod.empty:
                 semak = df_rekod[
-                    (df_rekod["Disiplin"] == disiplin) &
-                    (df_rekod["Institut"] == institut) &
-                    (df_rekod["Kategori_Ujian"] == kategori_ujian) &
-                    (df_rekod["Jenis_Perkhidmatan"] == jenis_perkhidmatan) &
-                    (df_rekod["Ujian"] == ujian) &
-                    (df_rekod["Bulan"] == bulan) &
+                    (df_rekod["Disiplin"].astype(str).str.strip() == disiplin) &
+                    (df_rekod["Institut"].astype(str).str.strip() == institut) &
+                    (df_rekod["Kategori_Ujian"].astype(str).str.strip() == kategori_ujian) &
+                    (df_rekod["Jenis_Perkhidmatan"].astype(str).str.strip() == jenis_perkhidmatan) &
+                    (df_rekod["Ujian"].astype(str).str.strip() == ujian) &
+                    (df_rekod["Bulan"].astype(str).str.strip() == bulan) &
                     (df_rekod["Tahun"].astype(int) == int(tahun))
                 ]
                 if not semak.empty:
@@ -198,14 +210,14 @@ elif menu == "Dashboard Beban Kerja":
     with st.expander("Penapis Dinamik", expanded=True):
         f1, f2, f3, f4 = st.columns(4)
         pilih_tahun = f1.multiselect("Tahun", sorted(df_rekod["Tahun"].astype(int).unique()), default=sorted(df_rekod["Tahun"].astype(int).unique()))
-        pilih_bulan = f2.multiselect("Bulan", sorted(df_rekod["Bulan"].unique()), default=sorted(df_rekod["Bulan"].unique()))
-        pilih_institut = f3.multiselect("Institut", sorted(df_rekod["Institut"].unique()), default=sorted(df_rekod["Institut"].unique()))
-        pilih_disiplin = f4.multiselect("Disiplin", sorted(df_rekod["Disiplin"].unique()), default=sorted(df_rekod["Disiplin"].unique()))
+        pilih_bulan = f2.multiselect("Bulan", sorted(df_rekod["Bulan"].dropna().unique()), default=sorted(df_rekod["Bulan"].dropna().unique()))
+        pilih_institut = f3.multiselect("Institut", sorted(df_rekod["Institut"].dropna().unique()), default=sorted(df_rekod["Institut"].dropna().unique()))
+        pilih_disiplin = f4.multiselect("Disiplin", sorted(df_rekod["Disiplin"].dropna().unique()), default=sorted(df_rekod["Disiplin"].dropna().unique()))
 
         f5, f6, f7 = st.columns(3)
-        pilih_kategori = f5.multiselect("Kategori Ujian", sorted(df_rekod["Kategori_Ujian"].unique()), default=sorted(df_rekod["Kategori_Ujian"].unique()))
-        pilih_jenis = f6.multiselect("Inhouse / Referred / Outsource", sorted(df_rekod["Jenis_Perkhidmatan"].unique()), default=sorted(df_rekod["Jenis_Perkhidmatan"].unique()))
-        pilih_ujian = f7.multiselect("Ujian", sorted(df_rekod["Ujian"].unique()), default=sorted(df_rekod["Ujian"].unique()))
+        pilih_kategori = f5.multiselect("Kategori Ujian", sorted(df_rekod["Kategori_Ujian"].dropna().unique()), default=sorted(df_rekod["Kategori_Ujian"].dropna().unique()))
+        pilih_jenis = f6.multiselect("Inhouse / Referred / Outsource", sorted(df_rekod["Jenis_Perkhidmatan"].dropna().unique()), default=sorted(df_rekod["Jenis_Perkhidmatan"].dropna().unique()))
+        pilih_ujian = f7.multiselect("Ujian", sorted(df_rekod["Ujian"].dropna().unique()), default=sorted(df_rekod["Ujian"].dropna().unique()))
 
     df_papar = df_rekod[
         (df_rekod["Tahun"].astype(int).isin(pilih_tahun)) &
@@ -225,21 +237,29 @@ elif menu == "Dashboard Beban Kerja":
 
     st.divider()
 
+    # Carta Visualisasi (Terbina dalam Streamlit)
     c1, c2 = st.columns(2)
     with c1:
-        fig_disiplin = px.bar(
-            df_papar.groupby(["Disiplin", "Jenis_Perkhidmatan"], as_index=False)["Jumlah_Ujian"].sum(),
-            x="Disiplin", y="Jumlah_Ujian", color="Jenis_Perkhidmatan",
-            title="Jumlah Ujian Mengikut Disiplin & Jenis Perkhidmatan", barmode="group", text_auto=True
-        )
-        st.plotly_chart(fig_disiplin, use_container_width=True)
+        st.subheader("Jumlah Ujian Mengikut Disiplin & Perkhidmatan")
+        if not df_papar.empty:
+            df_chart_disiplin = df_papar.pivot_table(
+                index="Disiplin",
+                columns="Jenis_Perkhidmatan",
+                values="Jumlah_Ujian",
+                aggfunc="sum",
+                fill_value=0
+            )
+            st.bar_chart(df_chart_disiplin)
 
     with c2:
-        fig_bulan = px.line(
-            df_papar.groupby("Bulan", as_index=False)["Jumlah_Ujian"].sum().sort_values("Bulan"),
-            x="Bulan", y="Jumlah_Ujian", title="Trend Jumlah Ujian Bulanan", markers=True
-        )
-        st.plotly_chart(fig_bulan, use_container_width=True)
+        st.subheader("Trend Jumlah Ujian Bulanan")
+        if not df_papar.empty:
+            df_chart_bulan = (
+                df_papar.groupby("Bulan", as_index=True)["Jumlah_Ujian"]
+                .sum()
+                .sort_index()
+            )
+            st.line_chart(df_chart_bulan)
 
     st.subheader("Jadual Terperinci")
     st.dataframe(df_papar, use_container_width=True)
@@ -256,25 +276,32 @@ elif menu == "Dashboard Beban Kerja":
 # HALAMAN 3: URUS RUJUKAN UJIAN (ADMIN)
 # ==========================================
 elif menu == "Urus Rujukan Ujian (Admin)":
-    st.title("Pengurusan Senarai Rujukan Ujian (Admin)")
+    st.title("Pengurusan Senarai Rujukan Ujian & Institut (Admin)")
 
     with st.form("borang_rujukan_baru", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
+        c1, c2 = st.columns(2)
         disp_baru = c1.text_input("Disiplin")
         kat_baru = c2.text_input("Kategori Ujian")
-        ujian_baru = c3.text_input("Nama Ujian")
+        ujian_baru = c1.text_input("Nama Ujian")
+        inst_baru = c2.text_input("Nama Institut (Pilihan - boleh biar kosong jika tiada institut baru)")
 
         if st.form_submit_button("Tambah ke Rujukan Ujian", type="primary"):
-            if disp_baru and kat_baru and ujian_baru:
-                berjaya, mesej = hantar_baris_baru(TAB_RUJUKAN, [disp_baru.strip(), kat_baru.strip(), ujian_baru.strip()])
+            if (disp_baru and kat_baru and ujian_baru) or inst_baru:
+                baris_rujukan = [
+                    disp_baru.strip() if disp_baru else "",
+                    kat_baru.strip() if kat_baru else "",
+                    ujian_baru.strip() if ujian_baru else "",
+                    inst_baru.strip() if inst_baru else ""
+                ]
+                berjaya, mesej = hantar_baris_baru(TAB_RUJUKAN, baris_rujukan)
                 if berjaya:
                     st.cache_data.clear()
-                    st.success("Berjaya ditambah ke tab Rujukan_Ujian!")
+                    st.success("Berjaya ditambah ke tab rujukan_ujian!")
                     st.rerun()
                 else:
                     st.error(f"Gagal menambah: {mesej}")
             else:
-                st.warning("Sila isi ketiga-tiga ruangan di atas.")
+                st.warning("Sila isi maklumat Ujian (Disiplin, Kategori, Nama Ujian) atau Nama Institut.")
 
     st.subheader("Senarai Rujukan Sedia Ada")
     st.dataframe(df_rujukan, use_container_width=True)
