@@ -3,8 +3,8 @@ import pandas as pd
 import requests
 
 # Panggil NAMA KUNCI dari Secrets, bukan URL sebenar
-API_URL = st.secrets["https://script.google.com/macros/s/AKfycbzM1AVXk9YlhJIwjV7Zq8He8HMJSqNGs8pqD8f5LVWUGIaESPd5VQJ2c_Sa3crrYpic/exec"]
-API_KEY = st.secrets["unciRahsiaMakmal2026"]
+API_URL = st.secrets["apps_script_url"]
+API_KEY = st.secrets["apps_script_key"]
 
 # 1. Baca data dari Google Sheets
 res = requests.get(API_URL, params={"key": API_KEY, "sheet": "Database_Trial_1"}).json()
