@@ -38,7 +38,7 @@ API_KEY = st.secrets["apps_script_key"]
 TAB_REKOD = "Database_Trial_1"
 TAB_RUJUKAN = "rujukan_ujian"
 
-@st.cache_data(ttl=15)
+@st.cache_data(ttl=5)
 def baca_data_sheet(nama_tab):
     response = requests.get(API_URL, params={"key": API_KEY, "sheet": nama_tab})
     try:
@@ -52,14 +52,24 @@ def baca_data_sheet(nama_tab):
         st.error(f"Ralat Apps Script ({nama_tab}): {res['error']}")
         st.stop()
 
-    if len(res) > 1:
-        df = pd.DataFrame(res[1:], columns=res[0])
-        df.columns = df.columns.str.strip()
+    if len(res) >= 1:
+        header_asal = [str(h).strip().replace(" ", "_") for h in res[0]]
+        df = pd.DataFrame(res[1:], columns=header_asal) if len(res) > 1 else pd.DataFrame(columns=header_asal)
+        
+        # Peta pembetulan automatik jika ejaan huruf besar/kecil berbeza di Google Sheets
+        peta_lajur = {col.lower(): col for col in df.columns}
+        senarai_sasaran = [
+            "No_Siri", "Disiplin", "Institut", "Kategori_Ujian", 
+            "Jenis_Perkhidmatan", "Ujian", "Jumlah_Specimen", 
+            "Jumlah_Ujian", "Bulan", "Tahun", "Report_By"
+        ]
+        rename_dict = {}
+        for sasaran in senarai_sasaran:
+            if sasaran.lower() in peta_lajur:
+                rename_dict[peta_lajur[sasaran.lower()]] = sasaran
+        df.rename(columns=rename_dict, inplace=True)
+        
         df.replace("", pd.NA, inplace=True)
-        return df
-    elif len(res) == 1:
-        df = pd.DataFrame(columns=res[0])
-        df.columns = df.columns.str.strip()
         return df
     return pd.DataFrame()
 
@@ -113,22 +123,33 @@ if menu == "Input Data Bulanan":
             st.error(f"Tajuk lajur '{lajur}' tidak dijumpai di Baris 1 tab '{TAB_RUJUKAN}'.")
             st.stop()
 
+    # Bersihkan ruang kosong dan baris baharu pada lajur rujukan
+    df_ruj_bersih = df_rujukan.copy()
+    for col in lajur_wajib:
+        df_ruj_bersih[col] = (
+            df_ruj_bersih[col]
+            .astype(str)
+            .str.replace(r"\s+", " ", regex=True)
+            .str.strip()
+        )
+        df_ruj_bersih.loc[df_ruj_bersih[col].isin(["nan", "None", "<NA>", ""]), col] = pd.NA
+
     # Penapis bertingkat di luar st.form supaya senarai pilihan bertukar serta-merta
     st.subheader("1. Pilih Parameter Ujian")
     c_top1, c_top2, c_top3 = st.columns(3)
     
     with c_top1:
-        senarai_disiplin = sorted(df_rujukan["Disiplin"].dropna().astype(str).str.strip().unique())
+        senarai_disiplin = sorted(df_ruj_bersih["Disiplin"].dropna().unique())
         disiplin = st.selectbox("Disiplin", senarai_disiplin)
     
     with c_top2:
-        df_tapis_disiplin = df_rujukan[df_rujukan["Disiplin"].astype(str).str.strip() == disiplin]
-        senarai_kategori = sorted(df_tapis_disiplin["Kategori_Ujian"].dropna().astype(str).str.strip().unique())
+        df_tapis_disiplin = df_ruj_bersih[df_ruj_bersih["Disiplin"] == disiplin]
+        senarai_kategori = sorted(df_tapis_disiplin["Kategori_Ujian"].dropna().unique())
         kategori_ujian = st.selectbox("Kategori Ujian", senarai_kategori)
     
     with c_top3:
-        df_tapis_kategori = df_tapis_disiplin[df_tapis_disiplin["Kategori_Ujian"].astype(str).str.strip() == kategori_ujian]
-        senarai_ujian = sorted(df_tapis_kategori["Ujian"].dropna().astype(str).str.strip().unique())
+        df_tapis_kategori = df_tapis_disiplin[df_tapis_disiplin["Kategori_Ujian"] == kategori_ujian]
+        senarai_ujian = sorted(df_tapis_kategori["Ujian"].dropna().unique())
         ujian = st.selectbox("Ujian", senarai_ujian)
 
     # Borang penghantaran (data dimuat naik hanya bila butang Submit ditekan)
@@ -137,7 +158,7 @@ if menu == "Input Data Bulanan":
         col1, col2, col3 = st.columns(3)
 
         with col1:
-            senarai_institut = sorted(df_rujukan["Institut"].dropna().astype(str).str.strip().unique())
+            senarai_institut = sorted(df_ruj_bersih["Institut"].dropna().unique())
             institut = st.selectbox("Institut", senarai_institut)
             jenis_perkhidmatan = st.selectbox("Inhouse / Referred / Outsource", ["Inhouse", "Referred", "Outsource"])
 
@@ -206,6 +227,12 @@ elif menu == "Dashboard Beban Kerja":
     if df_rekod.empty:
         st.warning("Tiada rekod ditemui dalam pangkalan data.")
         st.stop()
+
+    lajur_rekod_wajib = ["No_Siri", "Disiplin", "Institut", "Kategori_Ujian", "Jenis_Perkhidmatan", "Ujian", "Jumlah_Specimen", "Jumlah_Ujian", "Bulan", "Tahun", "Report_By"]
+    for lajur in lajur_rekod_wajib:
+        if lajur not in df_rekod.columns:
+            st.error(f"Tajuk lajur '{lajur}' tidak dijumpai di Baris 1 tab '{TAB_REKOD}'. Senarai lajur semasa: {list(df_rekod.columns)}")
+            st.stop()
 
     with st.expander("Penapis Dinamik", expanded=True):
         f1, f2, f3, f4 = st.columns(4)
