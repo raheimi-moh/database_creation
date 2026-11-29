@@ -12,7 +12,7 @@ if "authenticated" not in st.session_state:
     st.session_state.authenticated = False
 
 if not st.session_state.authenticated:
-    st.title("Sistem Pengurusan Beban Kerja Makmal")
+    st.title("Sistem Pengurusan Data Beban Kerja Makmal Kesihatan Awam")
     st.markdown("Sila log masuk menggunakan ID Pengguna dan Kata Laluan yang didaftarkan.")
     
     col_login, _ = st.columns([1, 2])
