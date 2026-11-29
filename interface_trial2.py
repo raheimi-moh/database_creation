@@ -35,7 +35,7 @@ if not st.session_state.authenticated:
 API_URL = st.secrets["apps_script_url"]
 API_KEY = st.secrets["apps_script_key"]
 TAB_REKOD = "Database_Trial_1"
-TAB_RUJUKAN = "Rujukan_Ujian"
+TAB_RUJUKAN = "rujukan_ujian"  # Diselaraskan dengan nama tab di Google Sheets anda
 
 @st.cache_data(ttl=15)
 def baca_data_sheet(nama_tab):
@@ -52,23 +52,16 @@ def baca_data_sheet(nama_tab):
         st.stop()
 
     if len(res) > 1:
-        return pd.DataFrame(res[1:], columns=res[0])
+        df = pd.DataFrame(res[1:], columns=res[0])
+        df.columns = df.columns.str.strip()
+        # Tukar sel kosong ("") menjadi NA supaya tidak muncul pilihan kosong dalam dropdown
+        df.replace("", pd.NA, inplace=True)
+        return df
     elif len(res) == 1:
-        return pd.DataFrame(columns=res[0])
+        df = pd.DataFrame(columns=res[0])
+        df.columns = df.columns.str.strip()
+        return df
     return pd.DataFrame()
-
-def hantar_baris_baru(nama_tab, baris_data):
-    payload = {"key": API_KEY, "sheet": nama_tab, "row": baris_data}
-    post_res = requests.post(API_URL, json=payload)
-    return post_res.text == "Success", post_res.text
-
-df_rujukan = baca_data_sheet(TAB_RUJUKAN)
-df_rekod = baca_data_sheet(TAB_REKOD)
-
-if not df_rekod.empty:
-    for col in ["Jumlah_Specimen", "Jumlah_Ujian", "Tahun"]:
-        if col in df_rekod.columns:
-            df_rekod[col] = pd.to_numeric(df_rekod[col], errors="coerce").fillna(0)
 
 # ==========================================
 # 3. MENU NAVIGASI SISI (SIDEBAR)
@@ -97,23 +90,33 @@ if menu == "Input Data Bulanan":
     st.title("Borang Rekod Beban Kerja Makmal")
 
     if df_rujukan.empty:
-        st.error("Tab 'Rujukan_Ujian' masih kosong. Sila masukkan senarai rujukan ujian terlebih dahulu.")
+        st.error(f"Tab '{TAB_RUJUKAN}' masih kosong. Sila masukkan data rujukan terlebih dahulu.")
         st.stop()
+
+    # Pastikan semua lajur rujukan wujud
+    lajur_wajib = ["Disiplin", "Kategori_Ujian", "Ujian", "Institut"]
+    for lajur in lajur_wajib:
+        if lajur not in df_rujukan.columns:
+            st.error(f"Tajuk lajur '{lajur}' tidak dijumpai di Baris 1 tab '{TAB_RUJUKAN}'.")
+            st.stop()
 
     # Penapis bertingkat (diletakkan di luar st.form supaya senarai dropdown berubah serta-merta)
     st.subheader("1. Pilih Parameter Ujian")
     c_top1, c_top2, c_top3 = st.columns(3)
     
     with c_top1:
-        disiplin = st.selectbox("Disiplin", sorted(df_rujukan["Disiplin"].dropna().unique()))
+        senarai_disiplin = sorted(df_rujukan["Disiplin"].dropna().astype(str).str.strip().unique())
+        disiplin = st.selectbox("Disiplin", senarai_disiplin)
     
     with c_top2:
-        df_tapis_disiplin = df_rujukan[df_rujukan["Disiplin"] == disiplin]
-        kategori_ujian = st.selectbox("Kategori Ujian", sorted(df_tapis_disiplin["Kategori_Ujian"].dropna().unique()))
+        df_tapis_disiplin = df_rujukan[df_rujukan["Disiplin"].astype(str).str.strip() == disiplin]
+        senarai_kategori = sorted(df_tapis_disiplin["Kategori_Ujian"].dropna().astype(str).str.strip().unique())
+        kategori_ujian = st.selectbox("Kategori Ujian", senarai_kategori)
     
     with c_top3:
-        df_tapis_kategori = df_tapis_disiplin[df_tapis_disiplin["Kategori_Ujian"] == kategori_ujian]
-        ujian = st.selectbox("Ujian", sorted(df_tapis_kategori["Ujian"].dropna().unique()))
+        df_tapis_kategori = df_tapis_disiplin[df_tapis_disiplin["Kategori_Ujian"].astype(str).str.strip() == kategori_ujian]
+        senarai_ujian = sorted(df_tapis_kategori["Ujian"].dropna().astype(str).str.strip().unique())
+        ujian = st.selectbox("Ujian", senarai_ujian)
 
     # Borang penghantaran (data hanya dimuat naik bila butang Submit ditekan)
     st.subheader("2. Maklumat Kuantiti & Pelaporan")
@@ -121,16 +124,8 @@ if menu == "Input Data Bulanan":
         col1, col2, col3 = st.columns(3)
 
         with col1:
-            # Senarai Institut boleh disesuaikan mengikut makmal kesihatan awam anda
-            senarai_institut = [
-                "MKAK Sungai Buloh",
-                "MKA Ipoh",
-                "MKA Johor Bahru",
-                "MKA Kota Bharu",
-                "MKA Kota Kinabalu",
-                "MKA Kuching",
-                "Lain-lain"
-            ]
+            # Tarik senarai unik Institut terus dari Lajur 'Institut' di tab rujukan_ujian
+            senarai_institut = sorted(df_rujukan["Institut"].dropna().astype(str).str.strip().unique())
             institut = st.selectbox("Institut", senarai_institut)
             jenis_perkhidmatan = st.selectbox("Inhouse / Referred / Outsource", ["Inhouse", "Referred", "Outsource"])
 
@@ -150,7 +145,6 @@ if menu == "Input Data Bulanan":
         submitted = st.form_submit_button("Submit Rekod ke Google Sheets", type="primary")
 
         if submitted:
-            # Semak duplikasi (Disiplin + Institut + Kategori + Jenis + Ujian + Bulan + Tahun)
             duplikat = False
             if not df_rekod.empty:
                 semak = df_rekod[
@@ -168,7 +162,6 @@ if menu == "Input Data Bulanan":
             if duplikat:
                 st.error(f"Rekod bagi **{ujian}** ({jenis_perkhidmatan}) di **{institut}** untuk **{bulan} {tahun}** sudah wujud!")
             else:
-                # Jana No Siri automatik berdasarkan bilangan baris semasa + 1
                 no_siri_baru = len(df_rekod) + 1
 
                 baris_baru = [
